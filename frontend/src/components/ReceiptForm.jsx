@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { DecimalInput, Field, inputClass, selectClass } from './FormField';
 import { addReceipt, extractReceiptFromImage, getGiftcards } from '../lib/api';
 import { fileToDataUrl } from '../lib/imageUtils';
+import { buildReceiptPrompt, parseReceiptJson } from '../lib/receiptImport';
 import { formatAUD, localDateIso, nextItemsAfterSubCategoryChange } from '../lib/transform';
 
 const UNITS = ['kg', 'g', 'ml', 'l', 'piece'];
@@ -19,6 +20,8 @@ const emptyItem = (subCategory = '') => ({
 const cancelClass = 'btn-secondary';
 const submitClass = 'btn-secondary';
 const primaryClass = 'btn-primary';
+const toolClass =
+  'px-3 py-2 min-h-11 rounded-lg bg-bg-raised border border-bg-border text-sm text-text-primary hover:border-accent disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors';
 
 export default function ReceiptForm({ metadata, onSaved, onClose }) {
   const [store, setStore] = useState('');
@@ -33,6 +36,12 @@ export default function ReceiptForm({ metadata, onSaved, onClose }) {
   const [extracting, setExtracting] = useState(false);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [status, setStatus] = useState(null);
+  // 'import', 'prompt' or null. Inline, not a nested Modal, so Escape has one listener.
+  const [panel, setPanel] = useState(null);
+  const [importText, setImportText] = useState('');
+  const [importError, setImportError] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [copyState, setCopyState] = useState(null);
   const fileInputRef = useRef(null);
   const closeAfterRef = useRef(false);
 
@@ -157,6 +166,50 @@ export default function ReceiptForm({ metadata, onSaved, onClose }) {
     setSubCategory(next);
   }
 
+  function togglePanel(next) {
+    const opening = panel !== next;
+    if (opening && next === 'prompt') {
+      setPrompt(buildReceiptPrompt(localDateIso()));
+      setCopyState(null);
+    }
+    setImportError('');
+    setPanel(opening ? next : null);
+  }
+
+  function handleImport() {
+    let imported;
+    try {
+      imported = parseReceiptJson(importText, localDateIso());
+    } catch (err) {
+      setImportError(err.message);
+      return;
+    }
+    // Replace the form like a scan does, but keep the chosen receipt subcategory.
+    setStore(imported.store);
+    setDate(imported.date);
+    setComment(imported.comment);
+    setSources([emptySource()]);
+    setGiftcardPayments([]);
+    setPreviewUrl(null);
+    setItems(imported.items.map((it) => ({ ...it, subCategory })));
+    setImportText('');
+    setImportError('');
+    setPanel(null);
+    setStatus({
+      ok: true,
+      msg: `Imported ${imported.items.filter((it) => it.name).length} item(s) from JSON — review and save.`,
+    });
+  }
+
+  async function handleCopyPrompt() {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopyState('copied');
+    } catch {
+      setCopyState('failed');
+    }
+  }
+
   async function handleImageSelected(e) {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -164,6 +217,7 @@ export default function ReceiptForm({ metadata, onSaved, onClose }) {
 
     // Clear previous entry so stale fields are not visible while OCR runs.
     resetForm();
+    setPanel(null);
     setExtracting(true);
     setStatus(null);
     try {
@@ -255,14 +309,34 @@ export default function ReceiptForm({ metadata, onSaved, onClose }) {
                 Upload a receipt photo — Groq fills the form (replaces existing values).
               </p>
             </div>
-            <button
-              type="button"
-              disabled={extracting}
-              onClick={() => fileInputRef.current?.click()}
-              className="px-3 py-2 rounded-lg bg-bg-raised border border-bg-border text-sm text-text-primary hover:border-accent disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-            >
-              {extracting ? 'Extracting…' : 'Upload image'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={extracting}
+                onClick={() => fileInputRef.current?.click()}
+                className={toolClass}
+              >
+                {extracting ? 'Extracting…' : 'Upload image'}
+              </button>
+              <button
+                type="button"
+                disabled={extracting}
+                aria-expanded={panel === 'import'}
+                onClick={() => togglePanel('import')}
+                className={toolClass}
+              >
+                Import JSON
+              </button>
+              <button
+                type="button"
+                disabled={extracting}
+                aria-expanded={panel === 'prompt'}
+                onClick={() => togglePanel('prompt')}
+                className={toolClass}
+              >
+                Get AI prompt
+              </button>
+            </div>
             <input
               ref={fileInputRef}
               type="file"
@@ -272,6 +346,56 @@ export default function ReceiptForm({ metadata, onSaved, onClose }) {
               onChange={handleImageSelected}
             />
           </div>
+          {panel === 'import' && (
+            <div className="space-y-2">
+              <textarea
+                aria-label="Receipt JSON"
+                placeholder="Paste the JSON from your AI here"
+                value={importText}
+                onChange={(e) => {
+                  setImportText(e.target.value);
+                  setImportError('');
+                }}
+                rows={8}
+                spellCheck={false}
+                className={`${inputClass} font-mono`}
+              />
+              {importError && (
+                <p role="alert" className="text-sm text-expense">
+                  {importError}
+                </p>
+              )}
+              <div className="flex justify-end">
+                <button type="button" onClick={handleImport} className={toolClass}>
+                  Apply
+                </button>
+              </div>
+            </div>
+          )}
+          {panel === 'prompt' && (
+            <div className="space-y-2">
+              <p className="text-xs text-text-muted">
+                Send this to an AI with your receipt photo, then paste its reply into Import JSON.
+              </p>
+              <textarea
+                aria-label="AI prompt"
+                value={prompt}
+                readOnly
+                rows={8}
+                onFocus={(e) => e.target.select()}
+                className={`${inputClass} font-mono`}
+              />
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <p role="status" className={`text-sm ${copyState === 'failed' ? 'text-expense' : 'text-income'}`}>
+                  {copyState === 'copied' && 'Prompt copied.'}
+                  {copyState === 'failed' && 'Copy failed. Select the text above and copy it manually.'}
+                </p>
+                <button type="button" onClick={handleCopyPrompt} className={toolClass}>
+                  Copy
+                </button>
+              </div>
+            </div>
+          )}
           {previewUrl && (
             <img
               src={previewUrl}

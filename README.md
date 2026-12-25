@@ -25,6 +25,7 @@ The frontend never talks to Sheets or Groq directly. Secrets (`GOOGLE_CLIENT_SEC
 - **Add Transaction** / **Transfer** / **Receipt** — append rows to Sheets tables
 - **Assistant** — natural-language logging via Groq
 - **Receipt scan** — vision OCR fills the receipt form
+- **Receipt JSON import** — copy the built-in prompt into any external AI, then paste its JSON reply into Add Receipt (frontend only, nothing is sent to Groq)
 
 ## Setup
 
