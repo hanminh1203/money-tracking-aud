@@ -4,11 +4,13 @@ import { inputClass } from '../components/FormField';
 import PageHeader, { PageActions } from '../components/PageHeader';
 import {
   exportManagement,
+  fetchImportTemplate,
   fetchManagementSettings,
   fetchManagementStatus,
   saveManagementSettings,
   syncManagement,
 } from '../lib/api';
+import { downloadBase64File, XLSX_MIME } from '../lib/download';
 import { formatDateShort } from '../lib/transform';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -42,6 +44,8 @@ export default function Management() {
   const [error, setError] = useState(null);
   const [syncMessage, setSyncMessage] = useState(null);
   const [exportResult, setExportResult] = useState(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadResult, setDownloadResult] = useState(null);
   const [sheetId, setSheetId] = useState('');
   const [savedSheetId, setSavedSheetId] = useState(null);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -121,6 +125,7 @@ export default function Management() {
     setError(null);
     setSyncMessage(null);
     setExportResult(null);
+    setDownloadResult(null);
     try {
       const result = await saveManagementSettings({ sheetId: next });
       const id = result?.sheetId || next;
@@ -156,7 +161,22 @@ export default function Management() {
     }
   };
 
-  const busy = loading || syncing || exporting || savingSettings;
+  const handleDownload = async () => {
+    setDownloading(true);
+    setError(null);
+    setDownloadResult(null);
+    try {
+      const result = await fetchImportTemplate();
+      downloadBase64File(result.fileBase64, result.filename, XLSX_MIME);
+      setDownloadResult(result);
+    } catch (err) {
+      setError(err.message || 'Download failed');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const busy = loading || syncing || exporting || downloading || savingSettings;
   const overallStatus = !hasSheet
     ? 'checking'
     : loading
@@ -187,6 +207,14 @@ export default function Management() {
           className="btn-secondary"
         >
           {exporting ? 'Exporting…' : 'Export to Google Sheet'}
+        </button>
+        <button
+          type="button"
+          onClick={handleDownload}
+          disabled={busy || !hasSheet}
+          className="btn-secondary"
+        >
+          {downloading ? 'Preparing…' : 'Download import file'}
         </button>
         <button
           type="button"
@@ -288,6 +316,27 @@ export default function Management() {
                 Open exported Google Sheet
               </a>
             </p>
+          )}
+        </div>
+      )}
+
+      {downloadResult && (
+        <div role="status" className="p-4 rounded-xl border border-bg-border bg-bg-surface text-sm space-y-2">
+          <p>
+            Downloaded {downloadResult.filename}. Replace every TODO before importing; account type
+            is normal or saving.
+          </p>
+          {downloadResult.warnings.length > 0 && (
+            <>
+              <p className="font-medium text-amber-700 dark:text-amber-400">
+                {downloadResult.warnings.length} warning(s)
+              </p>
+              <ul className="list-disc pl-5 space-y-1 max-h-64 overflow-y-auto break-words">
+                {downloadResult.warnings.map((warning, i) => (
+                  <li key={i}>{warning}</li>
+                ))}
+              </ul>
+            </>
           )}
         </div>
       )}

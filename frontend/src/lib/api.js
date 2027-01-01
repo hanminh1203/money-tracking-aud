@@ -231,6 +231,10 @@ export function exportManagement() {
   return api('/management/export', { method: 'POST' });
 }
 
+export function fetchImportTemplate() {
+  return api('/management/export-template');
+}
+
 export function fetchManagementSettings() {
   return api('/management/settings');
 }
