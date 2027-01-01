@@ -38,6 +38,7 @@ from .db_writer import DualWriteError
 from .groq_client import GroqError, extract_receipt_from_image, parse_finance_message
 from .models import User
 from .sheets_client import SheetsClient, SheetsError
+from .template_export import build_template_export
 
 
 def json_error(message: str, status: int = 400) -> JsonResponse:
@@ -674,6 +675,14 @@ def management_export(request: HttpRequest) -> JsonResponse:
         status = getattr(exc, 'status', None) or 502
         return json_error(str(exc), status=status)
     return JsonResponse(result)
+
+
+@require_GET
+@require_auth
+def management_export_template(request: HttpRequest) -> JsonResponse:
+    """This user's Postgres data as a filled money-tracker import workbook."""
+    user: User = request.finance_user  # type: ignore[attr-defined]
+    return JsonResponse(build_template_export(user=user))
 
 
 @require_http_methods(['POST'])
